@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KWIK Courses</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f3f6fb;--card:#fff;--ink:#14213d;--soft:#55627a;--line:#d5ddea;--blue:#2447d5;--on:#fff;--sun:#ffc233}
+@media(prefers-color-scheme:dark){:root{--bg:#101828;--card:#1a2438;--ink:#eef2fb;--soft:#aab5cc;--line:#33405c;--blue:#93a9ff;--on:#101828}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Bricolage Grotesque',system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:4px solid var(--sun)}
+header b{font-size:1.5rem;font-weight:800}
+main{max-width:640px;margin:0 auto;padding:20px 18px 60px}
+h1{font-size:2rem;line-height:1.1;margin:8px 0 16px}
+h2{margin:32px 0 10px;font-size:1.3rem}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
+input,textarea,select{width:100%;padding:12px;margin:6px 0;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px}
+textarea{min-height:90px}
+button{font:inherit;font-weight:800;padding:11px 18px;margin:6px 6px 0 0;border:0;border-radius:8px;background:var(--blue);color:var(--on);cursor:pointer}
+button.plain{background:none;color:var(--blue);border:1px solid var(--line)}
+iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:8px}
+p{white-space:pre-wrap}
+.soft{color:var(--soft)}
+#msg{position:fixed;bottom:12px;left:12px;right:12px;background:var(--sun);color:#14213d;padding:12px;border-radius:8px}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<header><b>KWIK</b><button class="plain" id="out" hidden>Log out</button></header>
+<main id="app">Loading…</main>
+<div id="msg" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient(
+  'https://mphvhfkxrzjyevwdrjrd.supabase.co',
+  'sb_publishable_ipI7-Sw-99Y-nF1hPv71rw_CK7ssCa0'
+);
+const app = document.getElementById('app');
+const out = document.getElementById('out');
+let user = null, admin = false, timer;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const val = id => document.getElementById(id).value.trim();
+function say(text){
+  const m = document.getElementById('msg');
+  m.textContent = text;
+  clearTimeout(timer);
+  timer = setTimeout(() => m.textContent = '', 6000);
+}
+function ok(result){
+  if (result.error){ say(result.error.message); throw result.error; }
+  return result.data;
+}
+function video(url){
+  const m = String(url || '').match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/);
+  return m ? `<iframe src="https://www.youtube.com/embed/${m[1]}" allowfullscreen title="Lesson video"></iframe>` : '';
+}
+
+function showAuth(){
+  out.hidden = true;
+  app.innerHTML = `
+    <h1>Learn something new, free.</h1>
+    <p class="soft">Create an account or log in to see the courses.</p>
+    <input id="name" placeholder="Full name (new accounts only)">
+    <input id="email" type="email" placeholder="Email">
+    <input id="pass" type="password" placeholder="Password (at least 6 characters)">
+    <button id="login">Log in</button>
+    <button id="signup" class="plain">Create account</button>`;
+  document.getElementById('login').onclick = async () => {
+    ok(await db.auth.signInWithPassword({ email: val('email'), password: val('pass') }));
+    start();
+  };
+  document.getElementById('signup').onclick = async () => {
+    if (!val('name')) return say('Type your full name first.');
+    const data = ok(await db.auth.signUp({
+      email: val('email'), password: val('pass'),
+      options: { data: { full_name: val('name') } }
+    }));
+    if (data.session) start();
+    else say('Check your email to confirm your account, then log in.');
+  };
+}
+
+async function dashboard(){
+  const courses = ok(await db.from('courses').select('*').order('created_at'));
+  app.innerHTML = `<h1>Your courses</h1>
+    ${courses.map(c => `<div class="item"><h2 style="margin:0">${esc(c.title)}</h2>
+      <p class="soft">${esc(c.description)}</p><button data-id="${c.id}">Open course</button></div>`).join('')
+      || '<p>No courses yet. Please check back soon.</p>'}
+    ${admin ? `<h2>Add a course</h2>
+      <input id="ct" placeholder="Course title">
+      <textarea id="cd" placeholder="Short description"></textarea>
+      <button id="addc">Add course</button>` : ''}`;
+  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => course(courses.find(c => c.id === b.dataset.id)));
+  if (admin) document.getElementById('addc').onclick = async () => {
+    if (!val('ct')) return say('Type a course title.');
+    ok(await db.from('courses').insert({ title: val('ct'), description: val('cd') }));
+    dashboard();
+  };
+}
+
+async function course(c){
+  const lessons = ok(await db.from('lessons').select('*').eq('course_id', c.id).order('position'));
+  const questions = ok(await db.from('questions').select('*').eq('course_id', c.id).order('created_at'));
+  app.innerHTML = `<button class="plain" id="back">Back to courses</button><h1>${esc(c.title)}</h1>
+    ${lessons.map(l => `<div class="item"><h2 style="margin:0 0 8px">${l.position}. ${esc(l.title)}</h2>
+      ${video(l.video_url)}<p>${esc(l.content)}</p></div>`).join('') || '<p>No lessons yet.</p>'}
+    <h2>Questions</h2>
+    ${questions.map(q => `<div class="item"><p>${esc(q.body)}</p>
+      ${q.reply ? `<p class="soft"><b>Reply:</b> ${esc(q.reply)}</p>`
+        : admin ? `<textarea id="r${q.id}" placeholder="Your reply"></textarea><button data-reply="${q.id}">Send reply</button>`
+        : '<p class="soft">Waiting for a reply.</p>'}</div>`).join('')}
+    <textarea id="q" placeholder="Ask a question about this course"></textarea>
+    <button id="ask">Send question</button>
+    ${admin ? `<h2>Add a lesson</h2>
+      <input id="lt" placeholder="Lesson title">
+      <input id="lv" placeholder="YouTube link (optional)">
+      <textarea id="lc" placeholder="Lesson notes"></textarea>
+      <button id="addl">Add lesson</button>` : ''}`;
+  document.getElementById('back').onclick = dashboard;
+  document.getElementById('ask').onclick = async () => {
+    if (!val('q')) return say('Type your question first.');
+    ok(await db.from('questions').insert({ course_id: c.id, user_id: user.id, body: val('q') }));
+    course(c);
+  };
+  app.querySelectorAll('[data-reply]').forEach(b => b.onclick = async () => {
+    const reply = val('r' + b.dataset.reply);
+    if (!reply) return say('Type your reply first.');
+    ok(await db.from('questions').update({ reply, replied_at: new Date().toISOString() }).eq('id', b.dataset.reply));
+    course(c);
+  });
+  if (admin) document.getElementById('addl').onclick = async () => {
+    if (!val('lt')) return say('Type a lesson title.');
+    ok(await db.from('lessons').insert({
+      course_id: c.id, title: val('lt'), video_url: val('lv'), content: val('lc'),
+      position: lessons.length + 1
+    }));
+    course(c);
+  };
+}
+
+async function start(){
+  const { data } = await db.auth.getSession();
+  if (!data.session) return showAuth();
+  user = data.session.user;
+  const profile = ok(await db.from('profiles').select('is_admin').eq('id', user.id).maybeSingle());
+  admin = !!profile?.is_admin;
+  out.hidden = false;
+  dashboard();
+}
+out.onclick = async () => { await db.auth.signOut(); showAuth(); };
+start();
+</script>
+</body>
+</html>
