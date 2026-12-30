@@ -23,6 +23,7 @@ button.plain{background:none;color:var(--blue);border:1px solid var(--line)}
 iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:8px}
 p{white-space:pre-wrap}
 .soft{color:var(--soft)}
+.cover{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;margin:10px 0}
 #msg{position:fixed;bottom:12px;left:12px;right:12px;background:var(--sun);color:#14213d;padding:12px;border-radius:8px}
 #msg:empty{display:none}
 </style>
@@ -83,22 +84,37 @@ function showAuth(){
   };
 }
 
+async function shrink(id){
+  const file = document.getElementById(id).files[0];
+  if (!file) return null;
+  try {
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, 800 / img.width);
+    const c = document.createElement('canvas');
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.75);
+  } catch (e) { say('That picture could not be read. Try a JPG or PNG.'); throw e; }
+}
+
 async function dashboard(){
   const courses = ok(await db.from('courses').select('*').order('created_at'));
   app.innerHTML = `<h1>Your courses</h1>
     ${courses.map(c => `<div class="item"><h2 style="margin:0">${esc(c.title)}</h2>
+      ${c.image ? `<img class="cover" src="${esc(c.image)}" alt="">` : ''}
       <p class="soft">${esc(c.description)}</p><button data-id="${c.id}">Open course</button></div>`).join('')
       || '<p>No courses yet. Please check back soon.</p>'}
     ${admin ? `<h2>Students</h2><button class="plain" id="people">Manage students</button>
       <h2>Add a course</h2>
       <input id="ct" placeholder="Course title">
       <textarea id="cd" placeholder="Short description"></textarea>
+      <label>Course picture (optional)<input id="ci" type="file" accept="image/*"></label>
       <button id="addc">Add course</button>` : ''}`;
   app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => course(courses.find(c => c.id === b.dataset.id)));
   if (admin) document.getElementById('people').onclick = students;
   if (admin) document.getElementById('addc').onclick = async () => {
     if (!val('ct')) return say('Type a course title.');
-    ok(await db.from('courses').insert({ title: val('ct'), description: val('cd') }));
+    ok(await db.from('courses').insert({ title: val('ct'), description: val('cd'), image: await shrink('ci') }));
     dashboard();
   };
 }
@@ -134,6 +150,9 @@ async function course(c){
       <input id="lv" placeholder="YouTube link (optional)">
       <textarea id="lc" placeholder="Lesson notes"></textarea>
       <button id="addl">Add lesson</button>
+      <h2>Course picture</h2>
+      <input id="pic" type="file" accept="image/*" aria-label="Course picture">
+      <button id="savepic">Save picture</button>
       <h2>Delete this course</h2>
       <button class="plain" id="delc">Delete course</button>` : ''}`;
   document.getElementById('back').onclick = dashboard;
@@ -153,6 +172,13 @@ async function course(c){
     ok(await db.from('questions').update({ reply, replied_at: new Date().toISOString() }).eq('id', b.dataset.reply));
     course(c);
   });
+  if (admin) document.getElementById('savepic').onclick = async () => {
+    const image = await shrink('pic');
+    if (!image) return say('Choose a picture first.');
+    ok(await db.from('courses').update({ image }).eq('id', c.id).select().single());
+    c.image = image;
+    say('Picture saved.');
+  };
   if (admin) document.getElementById('delc').onclick = async () => {
     if (!confirm(`Delete "${c.title}" with all its lessons and questions? This cannot be undone.`)) return;
     ok(await db.from('courses').delete().eq('id', c.id));
