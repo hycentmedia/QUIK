@@ -84,10 +84,13 @@ function showAuth(){
   };
   document.getElementById('signup').onclick = async () => {
     if (!val('name')) return say('Type your full name first.');
-    const data = ok(await db.auth.signUp({
+    const result = await db.auth.signUp({
       email: val('email'), password: val('pass'),
       options: { data: { full_name: val('name') } }
-    }));
+    });
+    if (result.error && /database error/i.test(result.error.message))
+      return say('This email is not approved. Please contact the administrator.');
+    const data = ok(result);
     if (data.session) start();
     else say('Check your email to confirm your account, then log in.');
   };
@@ -130,10 +133,27 @@ async function dashboard(){
 
 async function students(){
   const list = ok(await db.from('profiles').select('id, full_name, email, active').eq('is_admin', false).order('full_name'));
+  const allowed = ok(await db.from('allowed_emails').select('email').order('email'));
   app.innerHTML = `<button class="plain" id="back">Back to courses</button><h1>Students</h1>
+    <h2>Approve emails</h2>
+    <textarea id="emails" placeholder="One or many emails, each on its own line"></textarea>
+    <button id="approve">Approve</button>
+    <h2>Approved list (${allowed.length})</h2>
+    ${allowed.map(a => `<div class="item">${esc(a.email)}<br><button class="plain" data-email="${esc(a.email)}">Remove</button></div>`).join('') || '<p>Nobody yet.</p>'}
+    <h2>Accounts</h2>
     ${list.map(p => `<div class="item"><b>${esc(p.full_name)}</b><p class="soft">${esc(p.email)}<br>Access: ${p.active ? 'ON' : 'OFF'}</p>
       <button data-id="${p.id}">${p.active ? 'Turn off access' : 'Turn on access'}</button></div>`).join('') || '<p>No students yet.</p>'}`;
   document.getElementById('back').onclick = dashboard;
+  document.getElementById('approve').onclick = async () => {
+    const rows = [...new Set(val('emails').toLowerCase().split(/[\s,;]+/).filter(e => e.includes('@')))].map(email => ({ email }));
+    if (!rows.length) return say('Type at least one email.');
+    ok(await db.from('allowed_emails').upsert(rows, { onConflict: 'email', ignoreDuplicates: true }));
+    students();
+  };
+  app.querySelectorAll('[data-email]').forEach(b => b.onclick = async () => {
+    ok(await db.from('allowed_emails').delete().eq('email', b.dataset.email));
+    students();
+  });
   app.querySelectorAll('[data-id]').forEach(b => b.onclick = async () => {
     const p = list.find(x => x.id === b.dataset.id);
     ok(await db.from('profiles').update({ active: !p.active }).eq('id', p.id).select().single());
