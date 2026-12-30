@@ -89,11 +89,13 @@ async function dashboard(){
     ${courses.map(c => `<div class="item"><h2 style="margin:0">${esc(c.title)}</h2>
       <p class="soft">${esc(c.description)}</p><button data-id="${c.id}">Open course</button></div>`).join('')
       || '<p>No courses yet. Please check back soon.</p>'}
-    ${admin ? `<h2>Add a course</h2>
+    ${admin ? `<h2>Students</h2><button class="plain" id="people">Manage students</button>
+      <h2>Add a course</h2>
       <input id="ct" placeholder="Course title">
       <textarea id="cd" placeholder="Short description"></textarea>
       <button id="addc">Add course</button>` : ''}`;
   app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => course(courses.find(c => c.id === b.dataset.id)));
+  if (admin) document.getElementById('people').onclick = students;
   if (admin) document.getElementById('addc').onclick = async () => {
     if (!val('ct')) return say('Type a course title.');
     ok(await db.from('courses').insert({ title: val('ct'), description: val('cd') }));
@@ -101,12 +103,25 @@ async function dashboard(){
   };
 }
 
+async function students(){
+  const list = ok(await db.from('profiles').select('id, full_name, email, active').eq('is_admin', false).order('full_name'));
+  app.innerHTML = `<button class="plain" id="back">Back to courses</button><h1>Students</h1>
+    ${list.map(p => `<div class="item"><b>${esc(p.full_name)}</b><p class="soft">${esc(p.email)}<br>Access: ${p.active ? 'ON' : 'OFF'}</p>
+      <button data-id="${p.id}">${p.active ? 'Turn off access' : 'Turn on access'}</button></div>`).join('') || '<p>No students yet.</p>'}`;
+  document.getElementById('back').onclick = dashboard;
+  app.querySelectorAll('[data-id]').forEach(b => b.onclick = async () => {
+    const p = list.find(x => x.id === b.dataset.id);
+    ok(await db.from('profiles').update({ active: !p.active }).eq('id', p.id).select().single());
+    students();
+  });
+}
+
 async function course(c){
   const lessons = ok(await db.from('lessons').select('*').eq('course_id', c.id).order('position'));
   const questions = ok(await db.from('questions').select('*').eq('course_id', c.id).order('created_at'));
   app.innerHTML = `<button class="plain" id="back">Back to courses</button><h1>${esc(c.title)}</h1>
     ${lessons.map(l => `<div class="item"><h2 style="margin:0 0 8px">${l.position}. ${esc(l.title)}</h2>
-      ${video(l.video_url)}<p>${esc(l.content)}</p></div>`).join('') || '<p>No lessons yet.</p>'}
+      ${video(l.video_url)}<p>${esc(l.content)}</p>${admin ? `<button class="plain" data-del="${l.id}">Delete lesson</button>` : ''}</div>`).join('') || '<p>No lessons yet.</p>'}
     <h2>Questions</h2>
     ${questions.map(q => `<div class="item"><p>${esc(q.body)}</p>
       ${q.reply ? `<p class="soft"><b>Reply:</b> ${esc(q.reply)}</p>`
@@ -118,8 +133,15 @@ async function course(c){
       <input id="lt" placeholder="Lesson title">
       <input id="lv" placeholder="YouTube link (optional)">
       <textarea id="lc" placeholder="Lesson notes"></textarea>
-      <button id="addl">Add lesson</button>` : ''}`;
+      <button id="addl">Add lesson</button>
+      <h2>Delete this course</h2>
+      <button class="plain" id="delc">Delete course</button>` : ''}`;
   document.getElementById('back').onclick = dashboard;
+  app.querySelectorAll('[data-del]').forEach(x => x.onclick = async () => {
+    if (!confirm('Delete this lesson? This cannot be undone.')) return;
+    ok(await db.from('lessons').delete().eq('id', x.dataset.del));
+    course(c);
+  });
   document.getElementById('ask').onclick = async () => {
     if (!val('q')) return say('Type your question first.');
     ok(await db.from('questions').insert({ course_id: c.id, user_id: user.id, body: val('q') }));
@@ -131,11 +153,16 @@ async function course(c){
     ok(await db.from('questions').update({ reply, replied_at: new Date().toISOString() }).eq('id', b.dataset.reply));
     course(c);
   });
+  if (admin) document.getElementById('delc').onclick = async () => {
+    if (!confirm(`Delete "${c.title}" with all its lessons and questions? This cannot be undone.`)) return;
+    ok(await db.from('courses').delete().eq('id', c.id));
+    dashboard();
+  };
   if (admin) document.getElementById('addl').onclick = async () => {
     if (!val('lt')) return say('Type a lesson title.');
     ok(await db.from('lessons').insert({
       course_id: c.id, title: val('lt'), video_url: val('lv'), content: val('lc'),
-      position: lessons.length + 1
+      position: Math.max(0, ...lessons.map(l => l.position)) + 1
     }));
     course(c);
   };
@@ -145,9 +172,13 @@ async function start(){
   const { data } = await db.auth.getSession();
   if (!data.session) return showAuth();
   user = data.session.user;
-  const profile = ok(await db.from('profiles').select('is_admin').eq('id', user.id).maybeSingle());
+  const profile = ok(await db.from('profiles').select('is_admin, active').eq('id', user.id).maybeSingle());
   admin = !!profile?.is_admin;
   out.hidden = false;
+  if (!admin && profile?.active === false) {
+    app.innerHTML = '<h1>Access turned off</h1><p>Please contact the administrator.</p>';
+    return;
+  }
   dashboard();
 }
 out.onclick = async () => { await db.auth.signOut(); showAuth(); };
