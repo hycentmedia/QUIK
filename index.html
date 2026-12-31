@@ -109,9 +109,97 @@ async function shrink(id){
   } catch (e) { say('That picture could not be read. Try a JPG or PNG.'); throw e; }
 }
 
+let recorder;
+const recordings = {};
+const composer = (id, hint) => `<textarea id="t${id}" placeholder="${hint}"></textarea>
+  <button class="plain" data-rec="${id}">Record voice note</button>
+  <audio id="a${id}" controls hidden></audio>
+  <p class="soft">Or attach audio or video (50 MB at most):</p>
+  <input id="f${id}" type="file" accept="audio/*,video/*">`;
+
+async function record(button){
+  if (recorder?.state === 'recording') return recorder.stop();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return say('Allow microphone access in your browser to record.'); }
+  const id = button.dataset.rec, chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    recordings[id] = new Blob(chunks, { type: recorder.mimeType });
+    const player = document.getElementById('a' + id);
+    if (player) { player.src = URL.createObjectURL(recordings[id]); player.hidden = false; }
+    button.textContent = 'Record again';
+  };
+  recorder.start();
+  button.textContent = 'Stop recording';
+}
+
+async function collect(id, owner){
+  if (recorder?.state === 'recording') { say('Stop the recording first.'); return null; }
+  const body = val('t' + id);
+  const file = recordings[id] || document.getElementById('f' + id).files[0];
+  if (!body && !file) { say('Type, record or attach something first.'); return null; }
+  if (!file) return { body };
+  if (file.size > 50 * 1024 * 1024) { say('That file is over 50 MB. Send a shorter one.'); return null; }
+  const type = file.type.split(';')[0];
+  const path = `${owner}/${crypto.randomUUID()}.${type.split('/')[1] || 'bin'}`;
+  say('Uploading, please wait…');
+  ok(await db.storage.from('help').upload(path, file, { contentType: type }));
+  return { body, file: path, kind: type.startsWith('video') ? 'video' : 'audio' };
+}
+
+async function helpDesk(){
+  const list = ok(await db.from('help_questions').select('*, profiles(full_name)').order('created_at', { ascending: false }));
+  const paths = list.flatMap(q => [q.file, q.reply_file]).filter(Boolean);
+  const links = {};
+  if (paths.length) ok(await db.storage.from('help').createSignedUrls(paths, 3600)).forEach(x => links[x.path] = x.signedUrl);
+  const media = (path, kind) => !path ? '' : kind === 'video'
+    ? `<video controls playsinline preload="metadata" style="width:100%" src="${esc(links[path])}"></video>`
+    : `<audio controls preload="metadata" style="width:100%" src="${esc(links[path])}"></audio>`;
+  Object.keys(recordings).forEach(k => delete recordings[k]);
+  app.innerHTML = `<button class="plain" id="back">Back to courses</button><h1>Help desk</h1>
+    ${admin ? '' : composer('new', 'Type your question') + '<button id="send">Send question</button>'}
+    <h2>${admin ? 'Student questions' : 'Your questions'}</h2>
+    ${list.map(q => `<div class="item">${admin ? `<b>${esc(q.profiles?.full_name)}</b>` : ''}
+      <p>${esc(q.body)}</p>${media(q.file, q.kind)}
+      ${q.reply || q.reply_file ? `<p class="soft"><b>Reply:</b> ${esc(q.reply)}</p>${media(q.reply_file, q.reply_kind)}`
+        : admin ? composer(q.id, 'Your reply') + `<button data-answer="${q.id}">Send reply</button>`
+        : '<p class="soft">Waiting for a reply.</p>'}
+      ${admin ? `<button class="plain" data-drop="${q.id}">Delete</button>` : ''}</div>`).join('') || '<p>No questions yet.</p>'}`;
+  document.getElementById('back').onclick = () => { if (recorder?.state === 'recording') recorder.stop(); dashboard(); };
+  app.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => record(b));
+  const send = (button, work) => button.onclick = async () => {
+    button.disabled = true;
+    try { await work(); } finally { button.disabled = false; }
+  };
+  if (!admin) send(document.getElementById('send'), async () => {
+    const q = await collect('new', user.id);
+    if (!q) return;
+    ok(await db.from('help_questions').insert(q));
+    say('Sent.'); await helpDesk();
+  });
+  app.querySelectorAll('[data-answer]').forEach(b => send(b, async () => {
+    const q = list.find(x => x.id === b.dataset.answer);
+    const r = await collect(q.id, q.user_id);
+    if (!r) return;
+    ok(await db.from('help_questions').update({ reply: r.body, reply_file: r.file, reply_kind: r.kind }).eq('id', q.id).select().single());
+    say('Reply sent.'); await helpDesk();
+  }));
+  app.querySelectorAll('[data-drop]').forEach(b => send(b, async () => {
+    if (!confirm('Delete this question and its recordings?')) return;
+    const q = list.find(x => x.id === b.dataset.drop);
+    const files = [q.file, q.reply_file].filter(Boolean);
+    if (files.length) ok(await db.storage.from('help').remove(files));
+    ok(await db.from('help_questions').delete().eq('id', q.id));
+    await helpDesk();
+  }));
+}
+
 async function dashboard(){
   const courses = ok(await db.from('courses').select('*').order('created_at'));
-  app.innerHTML = `<h1>Your courses</h1>
+  app.innerHTML = `<button id="help">Help desk</button><h1>Your courses</h1>
     ${courses.map(c => `<div class="item"><h2 style="margin:0">${esc(c.title)}</h2>
       ${c.image ? `<img class="cover" src="${esc(c.image)}" alt="">` : ''}
       <p class="soft">${esc(c.description)}</p><button data-id="${c.id}">Open course</button></div>`).join('')
@@ -122,6 +210,7 @@ async function dashboard(){
       <textarea id="cd" placeholder="Short description"></textarea>
       <label>Course picture (optional)<input id="ci" type="file" accept="image/*"></label>
       <button id="addc">Add course</button>` : ''}`;
+  document.getElementById('help').onclick = helpDesk;
   app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => course(courses.find(c => c.id === b.dataset.id)));
   if (admin) document.getElementById('people').onclick = students;
   if (admin) document.getElementById('addc').onclick = async () => {
