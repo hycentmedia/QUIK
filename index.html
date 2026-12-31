@@ -114,8 +114,8 @@ const recordings = {};
 const composer = (id, hint) => `<textarea id="t${id}" placeholder="${hint}"></textarea>
   <button class="plain" data-rec="${id}">Record voice note</button>
   <audio id="a${id}" controls hidden></audio>
-  <p class="soft">Or attach audio or video (50 MB at most):</p>
-  <input id="f${id}" type="file" accept="audio/*,video/*">`;
+  <p class="soft">Or attach a picture or audio file:</p>
+  <input id="f${id}" type="file" accept="image/*,audio/*">`;
 
 async function record(button){
   if (recorder?.state === 'recording') return recorder.stop();
@@ -139,15 +139,19 @@ async function record(button){
 async function collect(id, owner){
   if (recorder?.state === 'recording') { say('Stop the recording first.'); return null; }
   const body = val('t' + id);
-  const file = recordings[id] || document.getElementById('f' + id).files[0];
+  let file = document.getElementById('f' + id).files[0];
+  if (recordings[id] && file) { say('Send a voice note or a file, not both. Send the other one separately.'); return null; }
+  file = recordings[id] || file;
   if (!body && !file) { say('Type, record or attach something first.'); return null; }
   if (!file) return { body };
+  if (file.type.startsWith('image/')) file = await (await fetch(await shrink('f' + id))).blob();
+  else if (!file.type.startsWith('audio/') && !recordings[id]) { say('Only pictures and audio can be sent.'); return null; }
   if (file.size > 50 * 1024 * 1024) { say('That file is over 50 MB. Send a shorter one.'); return null; }
   const type = file.type.split(';')[0];
   const path = `${owner}/${crypto.randomUUID()}.${type.split('/')[1] || 'bin'}`;
   say('Uploading, please wait…');
   ok(await db.storage.from('help').upload(path, file, { contentType: type }));
-  return { body, file: path, kind: type.startsWith('video') ? 'video' : 'audio' };
+  return { body, file: path, kind: type.startsWith('image') ? 'image' : 'audio' };
 }
 
 async function helpDesk(){
@@ -155,7 +159,9 @@ async function helpDesk(){
   const paths = list.flatMap(q => [q.file, q.reply_file]).filter(Boolean);
   const links = {};
   if (paths.length) ok(await db.storage.from('help').createSignedUrls(paths, 3600)).forEach(x => links[x.path] = x.signedUrl);
-  const media = (path, kind) => !path ? '' : kind === 'video'
+  const media = (path, kind) => !path ? '' : kind === 'image'
+    ? `<img class="cover" style="aspect-ratio:auto" src="${esc(links[path])}" alt="Attached picture">`
+    : kind === 'video'
     ? `<video controls playsinline preload="metadata" style="width:100%" src="${esc(links[path])}"></video>`
     : `<audio controls preload="metadata" style="width:100%" src="${esc(links[path])}"></audio>`;
   Object.keys(recordings).forEach(k => delete recordings[k]);
