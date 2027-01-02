@@ -45,6 +45,16 @@ body.auth #pay{background:#ffcc00;color:#14077a;border-radius:40px;margin-top:12
 .field input{border:0;margin:0;padding:11px 0;background:none;min-width:0}
 body.auth #signup{background:linear-gradient(#7c0cf5,#34009c);color:#fff;font-size:1.3rem}
 body.auth #login{background:#fff;color:#0a3cff;border-color:#0a3cff;font-size:1.25rem}
+.pay{display:flex;align-items:center;gap:8px;padding:10px 8px}
+.pay>div{flex:1;min-width:0;gap:8px}
+.pay>div span{border-left:2px solid #6a1be0;padding-left:8px}
+.pay h2{font-size:.82rem}
+.pay p{font-size:.66rem}
+body.auth .pay .card{width:36px;height:36px}
+body.auth #pay{width:auto;flex:none;margin:0;padding:10px 8px;gap:5px;font-size:.7rem}
+body.auth #pay svg{width:18px;height:18px}
+.signbox{border:2px solid #6a1be0;border-radius:24px;padding:2px 10px 12px}
+body.auth main{padding-left:12px;padding-right:12px}
 </style>
 </head>
 <body>
@@ -104,13 +114,13 @@ function showAuth(){
     <p>Create an account or log in to see the courses.</p>
     <div class="pay"><div><svg class="card" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18a2 2 0 012 2v12a2 2 0 01-2 2H3a2 2 0 01-2-2V6a2 2 0 012-2zm1 4v2h16V8zm0 6v2h6v-2zm10 0v3h5v-3z"/></svg><span><h2>Complete Your Registration</h2><p>Make payment to get full access to our courses and resources.</p></span></div>
       <button id="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18a2 2 0 012 2v12a2 2 0 01-2 2H3a2 2 0 01-2-2V6a2 2 0 012-2zm1 4v2h16V8zm0 6v2h6v-2zm10 0v3h5v-3z"/></svg> Make Payment Now &#8250;</button></div>
-    <p><b>New account? I am joining as:</b></p>
+    <div class="signbox"><p><b>New account? I am joining as:</b></p>
     <div class="roles"><button id="asStudent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L1 9l11 6 9-4.9V17h2V9zM5 13.2v4L12 21l7-3.8v-4L12 17z"/></svg> Student</button><button id="asAffiliate" class="plain"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 7l5-2 6 2 6-2 5 2v8l-4 1-6 5-8-6-4 0zm10 3l-3 3c2 2 4 0 5-1l5 4 2-2-6-5z"/></svg> Affiliate</button></div>
     <label class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a5 5 0 100-10 5 5 0 000 10zm0 2c-5 0-9 3-9 6v2h18v-2c0-3-4-6-9-6z"/></svg><input id="name" placeholder="Full name (new accounts only)"></label>
     <label class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20l-10 7zm0 3l10 7 10-7v11H2z"/></svg><input id="email" type="email" placeholder="Email"></label>
     <label class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10V7a6 6 0 0112 0v3h2v12H4V10zm3 0h6V7a3 3 0 00-6 0z"/></svg><input id="pass" type="password" placeholder="Password (at least 6 characters)"></label>
     <button id="signup">Create Account &#8594;</button>
-    <button id="login">Log in</button>`;
+    <button id="login">Log in</button></div>`;
   document.getElementById('pay').onclick = () => PAY_LINK ? location.assign(PAY_LINK) : say('Payment is not set up yet. Please contact the administrator.');
   let role = 'student';
   const pick = r => {
